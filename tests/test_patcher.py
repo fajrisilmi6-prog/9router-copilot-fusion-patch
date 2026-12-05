@@ -27,7 +27,10 @@ class TestPatcher(unittest.TestCase):
             self.assertEqual(r.status, "patched")
             out = p.read_text(encoding="utf-8")
             self.assertIn("executeWithAutoRoute", out)
-            self.assertIn("/luna/i.test(b)", out)
+            self.assertIn("/(luna|astra)/i.test(b)", out)
+            self.assertIn('"minimal"===p.reasoning_effort', out)
+            self.assertIn('effort:"low"', out)
+            self.assertIn('"minimal"===e.reasoning_effort&&(e.reasoning_effort="low")', out)
             self.assertIn("Copilot-Session-Token", out)
             self.assertIn("copilot-developer-cli", out)
             self.assertIn("api.individual.githubcopilot.com/auto", out)
@@ -79,6 +82,7 @@ SAMPLE = (
     'async executeWithResponsesEndpoint({model:a,body:b,stream:c,credentials:d,signal:e,log:f,proxyOptions:g=null}){'
     'let k=this.config.responsesUrl,n=this.buildHeaders(d,c),p=(0,h.h)(a,b,c,d);'
     'f?.debug("GITHUB","Sending translated request to /responses");'
+    'transformRequest(a,b,c,d){let e={...b};return "none"===e.reasoning_effort&&delete e.reasoning_effort,(0,n.c)("github",a,e),e}'
     'let q=await (0,m.proxyAwareFetch)(k,{method:"POST",headers:n,body:JSON.stringify(p),signal:e},g);'
     'if(!q.ok)return{response:q,url:k,headers:n,transformedBody:p};'
 )

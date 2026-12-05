@@ -5,8 +5,10 @@ GitHub Copilot berikut di [9Router](https://github.com/decolua/9router)
 v0.5.123:
 
 ```
-POST gh/gpt-5.6-luna-free-auto → 400 model_not_supported
-POST gh/gpt-6-luna            → 400 model_not_supported
+POST gh/gpt-5.6-luna-free-auto      → 400 model_not_supported
+POST gh/gpt-6-luna                 → 400 model_not_supported
+POST gh/gpt-6-astra                → 400 model_not_supported
+POST gh/gpt-6-luna(minimal)        → 400 invalid_request_body ('minimal' tidak didukung)
 ```
 
 ## Kenapa error ini terjadi
@@ -34,7 +36,7 @@ Issue upstream terkait: [decolua/9router#3477](https://github.com/decolua/9route
 Patcher mengubah bundle terpasang `app/.next-cli-build/server/chunks/5330.js`
 di dalam instalasi global 9Router dengan tiga edit terverifikasi anchor:
 
-1. Model yang cocok `/luna/i` dirutekan ke method baru
+1. Model yang cocok `/(luna|astra)/i` dirutekan ke method baru
    `executeWithAutoRoute`.
 2. `executeWithAutoRoute` memanggil `/auto` di host individual, mengambil
    `session_token` + `selected_model.id`, lalu memanggil endpoint responses
@@ -47,6 +49,12 @@ di dalam instalasi global 9Router dengan tiga edit terverifikasi anchor:
 Model lain (mis. `gpt-5.4-nano`) tidak berubah sama sekali, dan respons
 upstream saat ini juga ikut diteruskan utuh (sebelumnya body error hilang
 di caller).
+
+Body yang diterjemahkan ke `/responses` juga dinormalisasi effort-nya:
+nilai `minimal` diubah menjadi `low` (baik `reasoning_effort` maupun
+`reasoning.effort`), karena endpoint keluarga Luna menolak `minimal`
+dengan `400 invalid_request_body` — sebagian client mengirimnya lewat
+suffix nama model `(minimal)`, misalnya `gh/gpt-6-luna(minimal)`.
 
 ## Syarat
 

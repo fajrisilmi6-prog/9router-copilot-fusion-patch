@@ -21,12 +21,18 @@ decolua/9router#3477). This script patches the *installed* bundle
 (``.next-cli-build/server/chunks/5330.js`` inside the global 9router
 package) with the three minimal, anchor-verified edits:
 
-1. Models matching /luna/i are routed to a new ``executeWithAutoRoute``.
+1. Models matching /(luna|astra)/i are routed to a new ``executeWithAutoRoute``.
 2. ``executeWithAutoRoute`` calls ``/auto`` on the individual host, takes
    ``session_token`` + ``selected_model.id``, then calls the existing
    responses endpoint with the selected model and the session header.
 3. ``executeWithResponsesEndpoint`` accepts ``_extraHeaders`` and, when a
    session token is present, rewrites the identity headers to the CLI ones.
+4. Request bodies are effort-normalized: ``minimal`` becomes ``low``
+   (both ``reasoning_effort`` and ``reasoning.effort``) — in
+   ``transformRequest`` for the chat path and in the translated body
+   sent to ``/responses`` — because the Luna-family endpoints reject
+   ``minimal`` with ``invalid_request_body``; some clients send it via
+   the ``(minimal)`` model-name suffix.
 
 The patcher is idempotent, backs up the original file next to it before
 writing, verifies every anchor occurs exactly where expected (and fails
@@ -60,13 +66,25 @@ import sys
 # --------------------------------------------------------------------------
 # Anchors (must each occur exactly once in an unpatched v0.5.123 bundle)
 # --------------------------------------------------------------------------
+ANCHOR_TRANSFORM_REQ = (
+    '"none"===e.reasoning_effort&&delete e.reasoning_effort,'
+    '(0,n.c)("github",a,e),e}'
+)
+REPLACEMENT_TRANSFORM_REQ = (
+    '"none"===e.reasoning_effort&&delete e.reasoning_effort,'
+    '"minimal"===e.reasoning_effort&&(e.reasoning_effort="low"),'
+    'e.reasoning&&"object"==typeof e.reasoning&&"minimal"===e.reasoning.effort&&'
+    '(e.reasoning={...e.reasoning,effort:"low"}),'
+    '(0,n.c)("github",a,e),e}'
+)
+
 ANCHOR_ROUTE = (
     'if(this.knownCodexModels.has(b)&&this.supportsResponsesEndpoint(b))'
     'return c?.debug("GITHUB",`Using cached /responses route for ${b}`),'
     "this.executeWithResponsesEndpoint(a);"
 )
 REPLACEMENT_ROUTE = (
-    'if(/luna/i.test(b))'
+    'if(/(luna|astra)/i.test(b))'
     'return c?.debug("GITHUB",`Using Fusion /auto route for ${b}`),'
     "this.executeWithAutoRoute(a);"
     + ANCHOR_ROUTE
@@ -85,6 +103,7 @@ ANCHOR_RESP_HEAD = (
     "let k=this.config.responsesUrl,n=this.buildHeaders(d,c),p=(0,h.h)(a,b,c,d);"
 )
 CLI_IDENTITY_SNIPPET = (
+    'try{if(p&&"object"==typeof p){if("minimal"===p.reasoning_effort)p.reasoning_effort="low";if(p.reasoning&&"object"==typeof p.reasoning&&"minimal"===p.reasoning.effort)p.reasoning={...p.reasoning,effort:"low"}}}catch(_){}'
     'try{if(extraH)Object.assign(n,extraH)}catch(_){}'
     'try{if(n["Copilot-Session-Token"]){'
     'n["Copilot-Integration-Id"]="copilot-developer-cli";'
@@ -176,6 +195,14 @@ def _count(text: str, needle: str) -> int:
 
 def patched_text(text: str) -> str:
     """Apply the three edits; raise PatchError if any anchor is off."""
+    # Edit 0 — normalize reasoning effort in transformRequest (chat path).
+    if _count(text, ANCHOR_TRANSFORM_REQ) != 1:
+        raise PatchError(
+            "transformRequest anchor not found exactly once "
+            f"(count={_count(text, ANCHOR_TRANSFORM_REQ)}); bundle layout changed"
+        )
+    text = text.replace(ANCHOR_TRANSFORM_REQ, REPLACEMENT_TRANSFORM_REQ, 1)
+
     # Edit 1 — route luna-family models through Fusion.
     if _count(text, ANCHOR_ROUTE) != 1:
         raise PatchError(
