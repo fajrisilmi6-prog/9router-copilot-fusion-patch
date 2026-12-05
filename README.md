@@ -48,7 +48,13 @@ di dalam instalasi global 9Router dengan tiga edit terverifikasi anchor:
    (`mai-code-2-flash` pada pengujian kami), bukan model aslinya.
 2. `executeWithAutoRoute` memanggil `/auto` di host individual, mengambil
    `session_token` + `selected_model.id`, lalu memanggil endpoint responses
-   yang sudah ada dengan model terpilih dan header session.
+   yang sudah ada dengan model terpilih dan header session. Prompt yang
+   dikirim ke `/auto` diambil dari teks percakapan (bukan JSON mentah) dan
+   ditambahi primer tugas berat — router hydra memilih model berdasarkan
+   skor isi prompt: prompt pendek polos selalu jatuh ke model ringan,
+   sedangkan prompt coding/reasoning berat dipilihkan `gpt-6-luna` asli
+   (terbukti di `copilot_usage` respons `/responses`). Primer itu hanya
+   untuk panggilan `/auto`, tidak masuk body inference kamu.
 3. `executeWithResponsesEndpoint` menerima `_extraHeaders` dan — bila ada
    session token — mengosongkan header identitas VS Code lalu memakai
    identitas CLI (`copilot-developer-cli`, User-Agent copilot CLI,
