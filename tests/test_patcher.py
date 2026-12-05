@@ -75,6 +75,27 @@ class TestPatcher(unittest.TestCase):
             self.assertEqual(r.status, "would-patch")
             self.assertEqual(p.read_text(encoding="utf-8"), SAMPLE)
 
+    def test_anchor_report_on_sample(self):
+        report = patcher.anchor_report(SAMPLE)
+        self.assertEqual(report["marker(executeWithAutoRoute)"], 0)
+        for key in ["transformRequest", "claudeRoute", "route",
+                    "responsesSig", "responsesHead", "responsesErr"]:
+            self.assertEqual(report[key], 1, key)
+
+    def test_find_by_content_ignores_hashed_filename(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = pathlib.Path(td)
+            (d / "1234.js").write_text("no anchors here\n", encoding="utf-8")
+            want = d / "9999-randomhash.js"
+            want.write_text(SAMPLE, encoding="utf-8")
+            self.assertEqual(patcher._find_chunk_by_content([d]), want)
+
+    def test_check_only_unknown_bundle_reports_not_applicable(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = pathlib.Path(td) / "9999.js"
+            p.write_text("totally different content\n", encoding="utf-8")
+            self.assertEqual(patcher.main(["--target", str(p), "--check-only"]), 1)
+
 
 SAMPLE = (
     'async execute(a){let{model:b,log:c}=a;'

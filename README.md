@@ -204,7 +204,7 @@ cd 9router-copilot-fusion-patch
 # 2) (opsional) lihat dulu tanpa mengubah apa pun
 python3 patch_copilot_fusion.py --dry-run
 
-# 3) pasang patch (target 5330.js terdeteksi otomatis dari instalasi npm global)
+# 3) pasang patch (chunk executor terdeteksi otomatis dari isi/anchor, bukan nama file)
 python3 patch_copilot_fusion.py
 
 # 4) restart 9Router
@@ -311,6 +311,34 @@ byte-identical. Smoke test live sesudah restart (5 Desember 2026):
   SKU ini. Model yang dipilih `/auto` bisa berubah sewaktu-waktu mengikuti
   kebijakan upstream.
 - Dibuat dan diverifikasi pada 9Router v0.5.123 (5 Desember 2026).
+
+## Aturan fleksibel versi (berlaku untuk patcher ini dan patcher DeepAI)
+
+Repo ini **terpisah** dari patcher DeepAI:
+https://github.com/fajrisilmi6-prog/9router-deepai-embed-patch —
+keduanya boleh dijalankan bergantian dalam urutan apa pun, lalu 9Router
+dihidupkan sekali. Aturan main kedua patcher sama:
+
+1. **Tidak dipin ke nama file hash.** Chunk target ditemukan dari isi/anchor
+   (di sini: anchor executor Copilot; di DeepAI: konstruksi objek provider),
+   dengan nama file lama hanya sebagai fast-path.
+2. **Versi dideteksi dan dilaporkan, tidak digate.** `--check-only` mencetak
+   versi 9Router hasil deteksi `package.json` dan status tiap anchor.
+3. **Tulis hanya bila anchor terverifikasi.** Setiap edit wajib cocok tepat,
+   file asli dibackup berdampingan dulu, hasil dicek sintaks (`node --check`
+   / vm.Script), dan file dikembalikan bila cek gagal.
+4. **Degradasi per-fitur, bukan gagal total.** Fitur opsional (mis. link UI
+   pada patcher DeepAI) yang anchor-nya berubah dilewati dengan warning;
+   fitur inti yang anchor-nya tidak ditemukan berhenti dengan laporan
+   anchor mana yang hilang — tidak ada tulisan parsial.
+5. **Idempoten.** Menjalankan ulang patcher yang sudah terpasang adalah
+   no-op yang melaporkan `already patched` / `ALL APPLIED`.
+6. **Parameter di atas hardcode.** Lokasi install, target file, prefix/node,
+   port, dan file key semuanya opsi CLI; tidak ada secret di repo.
+7. **Data di luar folder paket adalah sumber kebenaran.** Update npm hanya
+   mengganti folder aplikasi; `~/.9router/**` (DB, akun, key) selamat.
+   Setelah update: jalankan `--check-only` kedua patcher, pasang yang hilang,
+   lalu restart 9Router sekali.
 
 ## Lisensi
 

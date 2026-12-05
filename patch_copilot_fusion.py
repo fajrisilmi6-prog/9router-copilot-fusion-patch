@@ -70,6 +70,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import hashlib
+import json
 import pathlib
 import shutil
 import subprocess
@@ -254,6 +255,9 @@ PATCH_MARKER = "executeWithAutoRoute"
 CHUNK_RELPATH = pathlib.Path(
     "app/.next-cli-build/server/chunks/5330.js"
 )
+# Fast-path filename used by v0.5.123. Discovery is NOT pinned to it: when the
+# fast path is absent (newer/older builds rename chunks), find_chunk falls back
+# to scanning server chunks by content anchors. See anchor_report/find_chunk.
 
 
 class PatchError(RuntimeError):
@@ -268,6 +272,70 @@ class Result:
 
 def _count(text: str, needle: str) -> int:
     return text.count(needle)
+
+
+def detect_version(start: pathlib.Path) -> str:
+    """Best-effort 9Router version by walking up to its package.json (no gate)."""
+    here = start if start.is_dir() else start.parent
+    for parent in [here, *here.parents][:8]:
+        cand = parent / "package.json"
+        try:
+            data = json.loads(cand.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if data.get("name") == "9router" and data.get("version"):
+            return str(data["version"])
+        if data.get("version") and parent.name == "9router":
+            return str(data["version"])
+    return "unknown"
+
+
+def anchor_report(text: str) -> dict:
+    """Per-anchor occurrence counts, for --check-only diagnostics across versions."""
+    return {
+        "marker(executeWithAutoRoute)": 1 if PATCH_MARKER in text else 0,
+        "transformRequest": _count(text, ANCHOR_TRANSFORM_REQ),
+        "claudeRoute": _count(text, ANCHOR_CLAUDE_ROUTE),
+        "route": _count(text, ANCHOR_ROUTE),
+        "responsesSig": _count(text, ANCHOR_RESP_SIG),
+        "responsesHead": _count(text, ANCHOR_RESP_HEAD),
+        "responsesErr": _count(text, ANCHOR_RESP_ERR),
+    }
+
+
+def _chunk_score(text: str) -> tuple:
+    anchors = [ANCHOR_TRANSFORM_REQ, ANCHOR_CLAUDE_ROUTE, ANCHOR_ROUTE,
+               ANCHOR_RESP_SIG, ANCHOR_RESP_HEAD, ANCHOR_RESP_ERR]
+    hits = sum(1 for a in anchors if a in text)
+    markers = (text.count(PATCH_MARKER) + text.count("executeWithResponsesEndpoint")
+               + text.count("api.individual.githubcopilot.com")
+               + text.count("copilot_internal/v2/token"))
+    return (hits, markers)
+
+
+def _find_chunk_by_content(dirs) -> pathlib.Path | None:
+    """Pick the server chunk that contains the Copilot anchors, by content."""
+    best = None
+    best_key = None
+    seen = set()
+    for d in dirs:
+        if not d or not d.exists():
+            continue
+        for cand in sorted(d.glob("*.js")):
+            if cand in seen:
+                continue
+            seen.add(cand)
+            try:
+                text = cand.read_text(encoding="utf-8", errors="ignore")
+            except Exception:
+                continue
+            hits, markers = _chunk_score(text)
+            if hits == 0 and markers == 0:
+                continue
+            key = (hits, markers, cand.stat().st_mtime)
+            if best_key is None or key > best_key:
+                best, best_key = cand, key
+    return best
 
 
 def patched_text(text: str) -> str:
@@ -351,7 +419,10 @@ def apply_patch(
     text = raw.decode("utf-8")
     if PATCH_MARKER in text:
         return Result("already-patched")
-    new_text = patched_text(text)
+    try:
+        new_text = patched_text(text)
+    except PatchError as e:
+        raise PatchError(f"{e} (9Router {detect_version(target)})") from e
     if dry_run:
         return Result("would-patch")
 
@@ -400,10 +471,21 @@ def find_chunk(explicit: pathlib.Path | None) -> pathlib.Path:
             cands.append(hit)
     # Prefer the newest mtime (active install); fall back to first.
     uniq = sorted(set(cands), key=lambda p: p.stat().st_mtime, reverse=True)
+    # Version-flexible discovery: if the hashed filename changed, find the
+    # executor chunk by its content anchors instead of pinning 5330.js.
+    chunk_dirs = []
+    for pre in prefixes:
+        if not pre.exists():
+            continue
+        chunk_dirs.append(pre / "9router/app/.next-cli-build/server/chunks")
+        chunk_dirs += list(pre.glob("*/lib/node_modules/9router/app/.next-cli-build/server/chunks"))
+    by_content = _find_chunk_by_content(chunk_dirs)
+    if by_content is not None:
+        return by_content
     if not uniq:
         raise PatchError(
-            "could not locate 5330.js under a 9router install; "
-            "pass --target explicitly"
+            "could not locate the Copilot executor chunk by filename or content "
+            "anchors under a 9router install; pass --target explicitly"
         )
     return uniq[0]
 
@@ -411,7 +493,7 @@ def find_chunk(explicit: pathlib.Path | None) -> pathlib.Path:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--target", type=pathlib.Path, default=None,
-                    help="path to 5330.js (auto-detected otherwise)")
+                    help="path to Copilot executor chunk (auto-detected by content otherwise)")
     ap.add_argument("--dry-run", action="store_true",
                     help="report what would happen, write nothing")
     ap.add_argument("--check-only", action="store_true",
@@ -438,10 +520,18 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     text = target.read_text(encoding="utf-8")
+    version = detect_version(target)
+    report = anchor_report(text)
+    print(f"9Router version detected: {version} (no hard gate); target: {target}")
+    print("anchors: " + ", ".join(f"{k}={v}" for k, v in report.items()))
     if PATCH_MARKER in text:
         print(f"already patched: {target}")
         return 0
     if args.check_only:
+        bad = [k for k, v in report.items() if k != "marker(executeWithAutoRoute)" and v != 1]
+        if bad:
+            print(f"not applicable to this bundle version; anchors not exactly once: {', '.join(bad)}")
+            return 1
         print(f"not patched (would apply cleanly): {target}")
         return 0
 
