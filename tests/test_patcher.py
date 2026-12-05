@@ -35,6 +35,12 @@ class TestPatcher(unittest.TestCase):
             self.assertIn("copilot-developer-cli", out)
             self.assertIn("api.individual.githubcopilot.com/auto", out)
             self.assertIn("_extraHeaders:extraH", out)
+            self.assertIn("executeWithNESProxy", out)
+            self.assertIn("executeWithEnginesProxy", out)
+            self.assertIn("fetchProxyToken", out)
+            self.assertIn("/v1/engines/", out)
+            self.assertIn("proxy.individual.githubcopilot.com/chat/completions", out)
+            self.assertIn("copilot_internal/v2/token", out)
 
     def test_second_apply_is_noop(self):
         with tempfile.TemporaryDirectory() as td:

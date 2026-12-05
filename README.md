@@ -64,6 +64,39 @@ nilai `minimal` diubah menjadi `low` (baik `reasoning_effort` maupun
 dengan `400 invalid_request_body` — sebagian client mengirimnya lewat
 suffix nama model `(minimal)`, misalnya `gh/gpt-6-luna(minimal)`.
 
+Selain Fusion chat, patch ini juga mengaktifkan **quota completions**
+(2.000/bulan di Copilot Free) tanpa memasang aplikasi IDE tambahan.
+Dua permukaan proxy upstream yang hidup untuk itu:
+
+- **Engines legacy** — `POST {proxy}/v1/engines/<engine>/completions`
+  (wajib streaming). Engine yang hidup: `gpt-41-copilot`, `copilot-codex`.
+- **NES / inline completions** — `POST {proxy}/chat/completions` di host
+  proxy dengan header editor. Model yang hidup: `copilot-nes-xtab`,
+  `copilot-nes-oct` (di luar katalog `/models` proxy — nama dari source
+  VS Code Copilot Chat) plus katalog `/models` proxy itu sendiri
+  (`nes-callisto*`, `copilot-suggestions-prod-euporie-03`,
+  `gpt-4o-instant-apply*`, `copilot-test-fireworks-ppe`).
+
+Keduanya butuh token hasil exchange
+`GET https://api.github.com/copilot_internal/v2/token` (yang memuat
+`proxy-ep`), bukan token chat biasa. Di 9Router cukup panggil lewat
+route yang sudah ada — tidak ada route lokal baru:
+
+```bash
+curl http://127.0.0.1:20128/v1/chat/completions \
+  -H "Authorization: Bearer <key-9...amu>" \
+  -d '{"model":"gh/copilot-nes-xtab","messages":[{"role":"user","content":"Say OK"}]}'
+curl http://127.0.0.1:20128/v1/chat/completions \
+  -H "Authorization: Bearer <key-9...amu>" \
+  -d '{"model":"gh/gpt-41-copilot","messages":[{"role":"user","content":"Say OK"}]}'
+```
+
+Untuk engines, request lokal format chat diterjemahkan menjadi
+`prompt` legacy dengan `stream=true` (proxy menolak non-streaming).
+Request ini mengurangi kuota **completions**, bukan kuota chat —
+terverifikasi dari snapshot `quota_snapshots` akun pool sesudah jeda
+pemrosesan upstream (completions turun, chat tetap).
+
 ## Syarat
 
 - 9Router **v0.5.123** terpasang (global npm). Versi lain dengan layout

@@ -35,6 +35,16 @@ package) with the three minimal, anchor-verified edits:
    sent to ``/responses`` — because the Luna-family endpoints reject
    ``minimal`` with ``invalid_request_body``; some clients send it via
    the ``(minimal)`` model-name suffix.
+5. Inline-completion models are routed to the Copilot *proxy* host
+   (the surface that bills the ``completions`` quota, not ``chat``):
+   ``copilot-nes-*`` models go to ``POST /chat/completions`` on
+   ``proxy.individual.githubcopilot.com`` with editor headers, and
+   ``gpt-41-copilot`` / ``copilot-codex`` go to
+   ``POST /v1/engines/<engine>/completions`` with ``stream: true``.
+   Both need a fresh token exchange (``/copilot_internal/v2/token``,
+   whose token carries ``proxy-ep``); the plain chat token is rejected
+   there. Without this, ``gh/copilot-nes-xtab`` and friends fail with
+   ``400 model_not_supported``.
 
 The patcher is idempotent, backs up the original file next to it before
 writing, verifies every anchor occurs exactly where expected (and fails
@@ -92,6 +102,12 @@ ANCHOR_ROUTE = (
     "this.executeWithResponsesEndpoint(a);"
 )
 REPLACEMENT_ROUTE = (
+    'if(/^copilot-nes-/i.test(b))'
+    'return c?.debug("GITHUB",`Using NES completions proxy route for ${b}`),'
+    "this.executeWithNESProxy(a);"
+    'if(/gpt-41-copilot|copilot-codex/i.test(b))'
+    'return c?.debug("GITHUB",`Using engines completions proxy route for ${b}`),'
+    "this.executeWithEnginesProxy(a);"
     'if(/(luna|astra|sol|claude|gemini|kimi|mai-code)/i.test(b))'
     'return c?.debug("GITHUB",`Using Fusion /auto route for ${b}`),'
     "this.executeWithAutoRoute(a);"
@@ -181,7 +197,60 @@ AUTO_ROUTE_METHOD = (
     "return result}"
 )
 
+COMPLETION_METHODS = (
+    "async fetchProxyToken(d,e,g){"
+    'let gh=d&&(d.accessToken||d.copilotToken);if(!gh)return null;let gr=gh;'
+    'try{let tr=(0,m.proxyAwareFetch)("https://api.github.com/copilot_internal/v2/token",'
+    '{method:"GET",headers:{Authorization:"Bearer "+gr,'
+    '"Editor-Version":"vscode/1.110.0","Editor-Plugin-Version":"copilot-chat/0.38.0",'
+    '"User-Agent":"GitHubCopilotChat/0.38.0","X-GitHub-Api-Version":"2025-04-01"},'
+    "signal:e},g);"
+    "let tj=await (await tr).json().catch(()=>null);"
+    "let pt=tj&&(tj.token||tj.access_token);if(pt)return pt;}catch(_){}return null}"
+    "\n"
+    "async executeWithEnginesProxy({model:a,body:b,stream:c,credentials:d,"
+    "signal:e,log:f,proxyOptions:g=null}){"
+    'let eng=(a||"").replace(/^gh\\//i,"");'
+    "let p=Object.assign({},b);p.model=eng;"
+    'if(!("prompt" in p)){'
+    'let ib=(b&&(b.input??b.messages))||"";'
+    'p.prompt=Array.isArray(ib)?ib.map(x=>typeof x==="string"?x:((x&&x.content)||"")).join("\\n"):String(ib||"")}'
+    "p.stream=true;delete p.messages;delete p.input;"
+    "let pt=await this.fetchProxyToken(d,e,g);"
+    'if(!pt)return{response:new Response(JSON.stringify({error:{message:'
+    '"proxy token exchange failed",code:"proxy_token_failed",'
+    'type:"invalid_request_error"}}),{status:502,headers:{"Content-Type":"application/json"}}),'
+    'url:"proxy-token",headers:{},transformedBody:p};'
+    'let url="https://proxy.individual.githubcopilot.com/v1/engines/"+encodeURIComponent(eng)+"/completions";'
+    'let hd={Authorization:"Bearer "+pt,"Content-Type":"application/json",Accept:"text/event-stream"};'
+    'let resp=await (0,m.proxyAwareFetch)(url,{method:"POST",headers:hd,body:JSON.stringify(p),signal:e},g);'
+    'try{resp.headers.set("x-copilot-proxy-surface","engines")}catch(_){}'
+    "return{response:resp,url:url,headers:hd,transformedBody:p}}"
+    "\n"
+    "async executeWithNESProxy({model:a,body:b,stream:c,credentials:d,"
+    "signal:e,log:f,proxyOptions:g=null}){"
+    "let p=Object.assign({},b);"
+    'let ib=p.messages||p.input||p.prompt||"";'
+    'let msg=Array.isArray(ib)?ib:(ib?[{role:"user",content:String(ib)}]:[{role:"user",content:""}]);'
+    "p={model:a,messages:msg,stream:true};"
+    "let pt=await this.fetchProxyToken(d,e,g);"
+    'if(!pt)return{response:new Response(JSON.stringify({error:{message:'
+    '"proxy token exchange failed",code:"proxy_token_failed",'
+    'type:"invalid_request_error"}}),{status:502,headers:{"Content-Type":"application/json"}}),'
+    'url:"proxy-token",headers:{},transformedBody:p};'
+    'let url="https://proxy.individual.githubcopilot.com/chat/completions";'
+    'let hd={Authorization:"Bearer "+pt,"Content-Type":"application/json",'
+    '"Editor-Version":"vscode/1.110.0","Editor-Plugin-Version":"copilot-chat/0.38.0",'
+    '"Copilot-Integration-Id":"vscode-chat","User-Agent":"GitHubCopilotChat/0.38.0",'
+    '"X-GitHub-Api-Version":"2025-04-01",Accept:"text/event-stream"};'
+    'let resp=await (0,m.proxyAwareFetch)(url,{method:"POST",headers:hd,body:JSON.stringify(p),signal:e},g);'
+    'try{resp.headers.set("x-copilot-proxy-surface","nes")}catch(_){}'
+    "return{response:resp,url:url,headers:hd,transformedBody:p}}"
+    "\n"
+)
+
 PATCH_MARKER = "executeWithAutoRoute"
+
 CHUNK_RELPATH = pathlib.Path(
     "app/.next-cli-build/server/chunks/5330.js"
 )
@@ -254,7 +323,7 @@ def patched_text(text: str) -> str:
     if _count(text, REPLACEMENT_RESP_SIG) != 1:
         raise PatchError("patched signature missing after edit")
     text = text.replace(
-        REPLACEMENT_RESP_SIG, AUTO_ROUTE_METHOD + REPLACEMENT_RESP_SIG, 1
+        REPLACEMENT_RESP_SIG, AUTO_ROUTE_METHOD + COMPLETION_METHODS + REPLACEMENT_RESP_SIG, 1
     )
     return text
 
