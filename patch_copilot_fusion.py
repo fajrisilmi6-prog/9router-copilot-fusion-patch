@@ -21,7 +21,9 @@ decolua/9router#3477). This script patches the *installed* bundle
 (``.next-cli-build/server/chunks/5330.js`` inside the global 9router
 package) with the three minimal, anchor-verified edits:
 
-1. Models matching /(luna|astra)/i are routed to a new ``executeWithAutoRoute``.
+1. Models matching /(luna|astra|sol|claude|gemini|kimi|mai-code)/i
+   (checked before the Claude ``/v1/messages`` route) are routed to a
+   new ``executeWithAutoRoute``.
 2. ``executeWithAutoRoute`` calls ``/auto`` on the individual host, takes
    ``session_token`` + ``selected_model.id``, then calls the existing
    responses endpoint with the selected model and the session header.
@@ -78,16 +80,22 @@ REPLACEMENT_TRANSFORM_REQ = (
     '(0,n.c)("github",a,e),e}'
 )
 
+ANCHOR_CLAUDE_ROUTE = (
+    'if(this.isClaudeModel(b))'
+    'return c?.debug("GITHUB",`Using /v1/messages route for ${b}`),'
+    'this.executeWithMessagesEndpoint(a);'
+)
+
 ANCHOR_ROUTE = (
     'if(this.knownCodexModels.has(b)&&this.supportsResponsesEndpoint(b))'
     'return c?.debug("GITHUB",`Using cached /responses route for ${b}`),'
     "this.executeWithResponsesEndpoint(a);"
 )
 REPLACEMENT_ROUTE = (
-    'if(/(luna|astra)/i.test(b))'
+    'if(/(luna|astra|sol|claude|gemini|kimi|mai-code)/i.test(b))'
     'return c?.debug("GITHUB",`Using Fusion /auto route for ${b}`),'
     "this.executeWithAutoRoute(a);"
-    + ANCHOR_ROUTE
+    + ANCHOR_CLAUDE_ROUTE
 )
 
 ANCHOR_RESP_SIG = (
@@ -203,13 +211,20 @@ def patched_text(text: str) -> str:
         )
     text = text.replace(ANCHOR_TRANSFORM_REQ, REPLACEMENT_TRANSFORM_REQ, 1)
 
+    # Edit 1a — Claude-route anchor must exist (Fusion branch goes before it).
+    if _count(text, ANCHOR_CLAUDE_ROUTE) != 1:
+        raise PatchError(
+            "claude-route anchor not found exactly once "
+            f"(count={_count(text, ANCHOR_CLAUDE_ROUTE)}); bundle layout changed"
+        )
+
     # Edit 1 — route luna-family models through Fusion.
     if _count(text, ANCHOR_ROUTE) != 1:
         raise PatchError(
             "route anchor not found exactly once "
             f"(count={_count(text, ANCHOR_ROUTE)}); bundle layout changed"
         )
-    text = text.replace(ANCHOR_ROUTE, REPLACEMENT_ROUTE, 1)
+    text = text.replace(ANCHOR_CLAUDE_ROUTE, REPLACEMENT_ROUTE, 1)
 
     # Edit 2 — teach the responses endpoint about extra headers + CLI identity.
     if _count(text, ANCHOR_RESP_SIG) != 1:

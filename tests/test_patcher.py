@@ -27,7 +27,7 @@ class TestPatcher(unittest.TestCase):
             self.assertEqual(r.status, "patched")
             out = p.read_text(encoding="utf-8")
             self.assertIn("executeWithAutoRoute", out)
-            self.assertIn("/(luna|astra)/i.test(b)", out)
+            self.assertIn("/(luna|astra|sol|claude|gemini|kimi|mai-code)/i.test(b)", out)
             self.assertIn('"minimal"===p.reasoning_effort', out)
             self.assertIn('effort:"low"', out)
             self.assertIn('"minimal"===e.reasoning_effort&&(e.reasoning_effort="low")', out)

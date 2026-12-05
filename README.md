@@ -9,6 +9,8 @@ POST gh/gpt-5.6-luna-free-auto      → 400 model_not_supported
 POST gh/gpt-6-luna                 → 400 model_not_supported
 POST gh/gpt-6-astra                → 400 model_not_supported
 POST gh/gpt-6-luna(minimal)        → 400 invalid_request_body ('minimal' tidak didukung)
+POST gh/claude-opus-4.8(high)      → 400 model_not_supported (sebelum patch ini)
+POST gh/gpt-6-sol(high)            → 400 model_not_supported (sebelum patch ini)
 ```
 
 ## Kenapa error ini terjadi
@@ -36,8 +38,14 @@ Issue upstream terkait: [decolua/9router#3477](https://github.com/decolua/9route
 Patcher mengubah bundle terpasang `app/.next-cli-build/server/chunks/5330.js`
 di dalam instalasi global 9Router dengan tiga edit terverifikasi anchor:
 
-1. Model yang cocok `/(luna|astra)/i` dirutekan ke method baru
-   `executeWithAutoRoute`.
+1. Model yang cocok `/(luna|astra|sol|claude|gemini|kimi|mai-code)/i`
+   dirutekan ke method baru `executeWithAutoRoute` — cabang Fusion ini
+   sengaja ditaruh **sebelum** route Claude `/v1/messages`, karena
+   model-model seperti `claude-opus-*` / `gemini-*` / `kimi-k3` /
+   `gpt-6-sol` juga tidak tersedia langsung di paket free/limited dan
+   ditolak upstream dengan `model_not_supported` yang sama. Nama model
+   apa pun yang cocok pola di atas akan dibalas model terpilih Fusion
+   (`mai-code-2-flash` pada pengujian kami), bukan model aslinya.
 2. `executeWithAutoRoute` memanggil `/auto` di host individual, mengambil
    `session_token` + `selected_model.id`, lalu memanggil endpoint responses
    yang sudah ada dengan model terpilih dan header session.
